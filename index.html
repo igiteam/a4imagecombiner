@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image Combiner — A4</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px; line-height: 1.5;
+    background: #fff; color: #111;
+  }
+
+  /* ---- top bar ---- */
+  #bar {
+    position: sticky; top: 0; z-index: 10;
+    background: #f5f5f5; border-bottom: 1px solid #ddd;
+    padding: 6px 8px; display: flex; gap: 8px; align-items: center;
+    font-size: 12px; overflow-x: auto; overflow-y: hidden;
+    white-space: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: thin;
+  }
+  #bar > * { flex: 0 0 auto; }
+  #bar button, #bar select, #bar input {
+    font: inherit; padding: 3px 8px; border: 1px solid #bbb;
+    background: #fff; color: #111; border-radius: 3px; cursor: pointer;
+  }
+  #bar input[type="number"] { width: 64px; cursor: text; }
+  #bar button:hover { background: #eee; }
+  #bar button:disabled { opacity: 0.4; cursor: default; background: #fff; }
+  #bar button.primary { background: #238636; border-color: #2ea043; color: #fff; }
+  #bar button.primary:hover { background: #2ea043; }
+  #bar button.primary:disabled { background: #238636; opacity: 0.4; }
+  #bar button.flash { background: #238636; border-color: #2ea043; color: #fff; }
+  #bar label { display: inline-flex; align-items: center; gap: 4px; }
+
+  @media (prefers-color-scheme: dark) {
+    body { background: #0d1117; color: #e6edf3; }
+    #bar { background: #161b22; border-color: #30363d; }
+    #bar button, #bar select, #bar input {
+      background: #21262d; color: #e6edf3; border-color: #30363d;
+    }
+    #bar button:hover { background: #30363d; }
+    #bar button:disabled { background: #21262d; }
+    #bar button.primary { background: #238636; border-color: #2ea043; color: #fff; }
+    #bar button.primary:hover { background: #2ea043; }
+    #status { color: #8b949e; }
+    .item { background: #161b22; border-color: #30363d; }
+    .item .name { color: #e6edf3; }
+    .item .meta { color: #8b949e; }
+    .item .handle { color: #6e7681; }
+    .item.dragover { border-color: #58a6ff; }
+    #drop { background: #0d1117; border-color: #30363d; color: #8b949e; }
+    #drop.dragover { border-color: #58a6ff; background: #161b22; }
+    #previewWrap { background: #0d1117; border-color: #30363d; }
+    .hint { color: #6e7681; }
+  }
+
+  #status { padding: 6px 8px; color: #666; }
+  #status.err { color: #cf222e; }
+
+  #main { padding: 0 8px 40px; }
+
+  /* drop zone */
+  #drop {
+    border: 2px dashed #bbb; border-radius: 6px; padding: 28px 16px;
+    text-align: center; color: #666; cursor: pointer; margin: 10px 0;
+    background: #fafafa;
+  }
+  #drop.dragover { border-color: #238636; background: #eef7ef; }
+  #drop strong { color: inherit; }
+
+  /* image list */
+  #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+  .item {
+    position: relative; background: #fafafa; border: 1px solid #ddd;
+    border-radius: 5px; padding: 8px; display: flex; flex-direction: column;
+    gap: 6px; cursor: grab; transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .item:active { cursor: grabbing; }
+  .item.dragover { border-color: #238636; box-shadow: 0 0 0 2px #23863633; }
+  .item .thumb {
+    width: 100%; height: 90px; object-fit: contain; background: #fff;
+    border-radius: 3px; display: block;
+  }
+  .item .name { font-size: 11px; word-break: break-all; line-height: 1.25; }
+  .item .meta { font-size: 10px; color: #666; }
+  .item .handle { position: absolute; top: 4px; left: 6px; font-size: 12px; color: #999; }
+  .item .del {
+    position: absolute; top: 4px; right: 4px; background: #cf222e; color: #fff;
+    border: none; border-radius: 50%; width: 20px; height: 20px; font-size: 11px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .item .del:hover { background: #a40e26; }
+
+  /* preview */
+  #previewWrap { margin: 16px 0; padding: 10px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; text-align: center; display: none; }
+  #previewWrap h3 { margin: 0 0 10px; font-size: 13px; font-weight: normal; }
+  #previewCanvas { max-width: 100%; height: auto; background: #fff; border: 1px solid #ccc; }
+
+  .hint { font-size: 11px; color: #888; margin: 4px 0 0; }
+</style>
+</head>
+<body>
+
+<div id="bar">
+  <label>Orientation
+    <select id="orient">
+      <option value="portrait" selected>Portrait</option>
+      <option value="landscape">Landscape</option>
+    </select>
+  </label>
+  <label>Layout
+    <select id="layout">
+      <option value="auto" selected>Auto</option>
+      <option value="vertical">Vertical (1 col)</option>
+      <option value="1x2">1×2</option>
+      <option value="1x3">1×3</option>
+      <option value="1x4">1×4</option>
+      <option value="2x2">2×2</option>
+      <option value="3x3">3×3</option>
+      <option value="2x3">2×3</option>
+      <option value="3x4">3×4</option>
+      <option value="4x4">4×4</option>
+    </select>
+  </label>
+  <label>Spacing <input id="spacing" type="number" value="10" min="0" max="80" step="1"></label>
+  <label>Margin <input id="margin" type="number" value="20" min="0" max="120" step="1"></label>
+  <label>BG
+    <select id="bg">
+      <option value="#ffffff" selected>White</option>
+      <option value="#f5f5f5">Light</option>
+      <option value="#000000">Black</option>
+      <option value="transparent">Transparent</option>
+    </select>
+  </label>
+  <button id="pick">Select Files</button>
+  <button id="clear" disabled>Clear</button>
+  <button id="combine" class="primary" disabled>Combine</button>
+  <button id="downloadPng" disabled>Download PNG</button>
+  <button id="downloadPdf" disabled>Download PDF</button>
+  <input id="file" type="file" accept="image/*" multiple style="display:none">
+</div>
+
+<div id="status"></div>
+
+<div id="main">
+  <div id="drop">
+    <strong>Drag &amp; drop images here</strong> — or click to select files<br>
+    <span class="hint">Drag thumbnails below to reorder. Everything runs in your browser.</span>
+  </div>
+  <div id="list"></div>
+
+  <div id="previewWrap">
+    <h3>Preview (A4)</h3>
+    <canvas id="previewCanvas"></canvas>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // A4 at 72dpi base units; we render at SCALE× for crisp output.
+  const A4 = { portrait: { w: 595, h: 842 }, landscape: { w: 842, h: 595 } };
+  const SCALE = 4; // ~288dpi equivalent for export
+
+  const $ = (id) => document.getElementById(id);
+  const bar = $("bar"), statusEl = $("status");
+  const drop = $("drop"), fileInput = $("file");
+  const listEl = $("list");
+  const orientSel = $("orient"), layoutSel = $("layout");
+  const spacingEl = $("spacing"), marginEl = $("margin"), bgSel = $("bg");
+  const pickBtn = $("pick"), clearBtn = $("clear"), combineBtn = $("combine");
+  const dlPng = $("downloadPng"), dlPdf = $("downloadPdf");
+  const previewWrap = $("previewWrap"), previewCanvas = $("previewCanvas");
+
+  /** images: [{ id, name, size, img, url }] */
+  let images = [];
+  let exportCanvas = null; // full-res canvas for download
+
+  // ---------- helpers ----------
+  function setStatus(msg, isErr) {
+    statusEl.textContent = msg || "";
+    statusEl.classList.toggle("err", !!isErr);
+  }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function updateButtons() {
+    const n = images.length;
+    clearBtn.disabled = n === 0;
+    combineBtn.disabled = n === 0;
+    // downloads only enabled after a successful combine
+    const hasOut = !!exportCanvas;
+    dlPng.disabled = !hasOut;
+    dlPdf.disabled = !hasOut;
+  }
+  function flash(btn, text) {
+    const orig = btn.textContent;
+    btn.textContent = text; btn.classList.add("flash");
+    setTimeout(() => { btn.textContent = orig; btn.classList.remove("flash"); }, 1200);
+  }
+
+  // ---------- file loading ----------
+  function addFiles(fileList) {
+    const files = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+    if (!files.length) { setStatus("No image files detected.", true); return; }
+
+    let pending = files.length;
+    let added = 0;
+    files.forEach(file => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          images.push({ id: uid(), name: file.name, size: file.size, img, url: e.target.result });
+          added++;
+          if (--pending === 0) {
+            renderList();
+            setStatus(added + " image(s) added. " + images.length + " total.");
+          }
+        };
+        img.onerror = () => { if (--pending === 0) { renderList(); setStatus("Some images failed to load.", true); } };
+        img.src = e.target.result;
+      };
+      reader.onerror = () => { if (--pending === 0) { renderList(); setStatus("Failed to read a file.", true); } };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  drop.addEventListener("click", () => fileInput.click());
+  pickBtn.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", (e) => { addFiles(e.target.files); fileInput.value = ""; });
+
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.add("dragover");
+  }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.remove("dragover");
+  }));
+  drop.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+
+  // ---------- list rendering + reorder ----------
+  function renderList() {
+    listEl.textContent = "";
+    images.forEach((it, idx) => {
+      const el = document.createElement("div");
+      el.className = "item";
+      el.draggable = true;
+      el.dataset.id = it.id;
+      el.dataset.index = String(idx);
+
+      const handle = document.createElement("span");
+      handle.className = "handle"; handle.textContent = "⠿";
+
+      const del = document.createElement("button");
+      del.className = "del"; del.title = "Remove"; del.textContent = "✕";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeImage(it.id);
+      });
+
+      const thumb = document.createElement("img");
+      thumb.className = "thumb"; thumb.src = it.url; thumb.alt = it.name;
+
+      const name = document.createElement("div");
+      name.className = "name"; name.textContent = it.name;
+
+      const meta = document.createElement("div");
+      meta.className = "meta"; meta.textContent = Math.round(it.size / 1024) + " KB";
+
+      el.append(handle, del, thumb, name, meta);
+
+      // HTML5 drag reorder
+      el.addEventListener("dragstart", (e) => {
+        el.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", it.id);
+      });
+      el.addEventListener("dragend", () => {
+        el.classList.remove("dragging");
+        listEl.querySelectorAll(".item.dragover").forEach(x => x.classList.remove("dragover"));
+      });
+      el.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        el.classList.add("dragover");
+      });
+      el.addEventListener("dragleave", () => el.classList.remove("dragover"));
+      el.addEventListener("drop", (e) => {
+        e.preventDefault();
+        el.classList.remove("dragover");
+        const srcId = e.dataTransfer.getData("text/plain");
+        if (!srcId || srcId === it.id) return;
+        const from = images.findIndex(x => x.id === srcId);
+        const to = images.findIndex(x => x.id === it.id);
+        if (from === -1 || to === -1) return;
+        const [moved] = images.splice(from, 1);
+        images.splice(to, 0, moved);
+        renderList();
+      });
+
+      listEl.appendChild(el);
+    });
+    updateButtons();
+  }
+
+  function removeImage(id) {
+    images = images.filter(x => x.id !== id);
+    renderList();
+    setStatus(images.length + " image(s) remaining.");
+    if (!images.length) { previewWrap.style.display = "none"; exportCanvas = null; updateButtons(); }
+  }
+
+  clearBtn.addEventListener("click", () => {
+    images = []; exportCanvas = null;
+    renderList(); previewWrap.style.display = "none";
+    setStatus("");
+  });
+
+  // ---------- layout math ----------
+  // Fit every image fully inside its cell (contain), so nothing overflows A4.
+  function layoutPositions(count, layoutType, W, H, margin, spacing) {
+    let cols, rows;
+    if (layoutType === "auto") {
+      // choose grid that best fits count and aspect
+      const ratio = W / H;
+      cols = Math.max(1, Math.round(Math.sqrt(count * ratio)));
+      rows = Math.ceil(count / cols);
+      // shrink cols if rows too many vs. needed? simple greedy:
+      while (cols > 1 && Math.ceil(count / (cols - 1)) < rows &&
+             (W / cols) < (H / rows) * 0.5) { cols--; rows = Math.ceil(count / cols); }
+    } else if (layoutType === "vertical") {
+      cols = 1; rows = count;
+    } else {
+      const [c, r] = layoutType.split("x").map(Number);
+      cols = c; rows = r;
+    }
+
+    const availW = W - margin * 2;
+    const availH = H - margin * 2;
+    const cellW = (availW - spacing * (cols - 1)) / cols;
+    const cellH = (availH - spacing * (rows - 1)) / rows;
+
+    const positions = [];
+    for (let i = 0; i < count; i++) {
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      positions.push({
+        x: margin + c * (cellW + spacing),
+        y: margin + r * (cellH + spacing),
+        w: cellW,
+        h: cellH
+      });
+    }
+    return { positions, cellW, cellH, cols, rows };
+  }
+
+  // Draw a contain-fit image inside a cell.
+  function drawContain(ctx, img, cell) {
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!iw || !ih) return;
+    const ia = iw / ih;
+    const ca = cell.w / cell.h;
+    let w, h, x, y;
+    if (ia > ca) { w = cell.w; h = cell.w / ia; x = cell.x; y = cell.y + (cell.h - h) / 2; }
+    else         { h = cell.h; w = cell.h * ia; x = cell.x + (cell.w - w) / 2; y = cell.y; }
+    ctx.drawImage(img, x, y, w, h);
+  }
+
+  // ---------- combine ----------
+  combineBtn.addEventListener("click", () => {
+    if (!images.length) return;
+    const orientation = orientSel.value;
+    const layout = layoutSel.value;
+    const spacing = Math.max(0, parseInt(spacingEl.value, 10) || 0);
+    const margin = Math.max(0, parseInt(marginEl.value, 10) || 0);
+    const bg = bgSel.value;
+
+    const page = A4[orientation];
+    const W = page.w * SCALE;
+    const H = page.h * SCALE;
+    const sScale = SCALE; // scale spacing/margin consistently
+
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    if (bg !== "transparent") { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); }
+    else { ctx.clearRect(0, 0, W, H); }
+
+    const layoutInfo = layoutPositions(
+      images.length, layout, W, H, margin * sScale, spacing * sScale
+    );
+
+    images.forEach((it, i) => {
+      const cell = layoutInfo.positions[i];
+      if (cell) drawContain(ctx, it.img, cell);
+    });
+
+    exportCanvas = canvas;
+
+    // Preview at base A4 size for display
+    previewCanvas.width = page.w;
+    previewCanvas.height = page.h;
+    const pctx = previewCanvas.getContext("2d");
+    pctx.clearRect(0, 0, page.w, page.h);
+    pctx.drawImage(canvas, 0, 0, page.w, page.h);
+    previewWrap.style.display = "block";
+    updateButtons();
+    setStatus("Combined " + images.length + " image(s). Ready to download (" + page.w * SCALE + "×" + page.h * SCALE + ").");
+    previewWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
+  // ---------- downloads ----------
+  dlPng.addEventListener("click", () => {
+    if (!exportCanvas) return;
+    exportCanvas.toBlob((blob) => {
+      if (!blob) { setStatus("PNG export failed.", true); return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "combined-a4.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      flash(dlPng, "Saved!");
+    }, "image/png");
+  });
+
+  // Minimal PDF writer: embeds a JPEG of the canvas into a one-page PDF (A4).
+  function canvasToPdfBlob(canvas, orientation) {
+    return new Promise((resolve, reject) => {
+      try {
+        const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.92);
+        const b64 = jpegDataUrl.split(",")[1];
+        const bin = atob(b64);
+        const jpegBytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) jpegBytes[i] = bin.charCodeAt(i);
+
+        // A4 in points (72dpi)
+        const page = A4[orientation];
+        const pw = page.w, ph = page.h;
+
+        // Build PDF objects
+        const enc = new TextEncoder();
+        const parts = [];
+        let offset = 0;
+        const offsets = [0];
+
+        function push(str) { const b = enc.encode(str); parts.push(b); offset += b.length; }
+        function pushBytes(b) { parts.push(b); offset += b.length; }
+
+        // Header
+        push("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
+
+        // 1: Catalog
+        offsets[1] = offset;
+        push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        // 2: Pages
+        offsets[2] = offset;
+        push("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+        // 3: Page
+        offsets[3] = offset;
+        push("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + pw + " " + ph +
+             "] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+
+        // 4: Image XObject (JPEG)
+        offsets[4] = offset;
+        push("4 0 obj\n<< /Type /XObject /Subtype /Image /Width " + canvas.width +
+             " /Height " + canvas.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " +
+             jpegBytes.length + " >>\nstream\n");
+        pushBytes(jpegBytes);
+        push("\nendstream\nendobj\n");
+
+        // 5: Content stream
+        const content = "q\n" + pw + " 0 0 " + ph + " 0 0 cm\n/Im0 Do\nQ\n";
+        const contentBytes = enc.encode(content);
+        offsets[5] = offset;
+        push("5 0 obj\n<< /Length " + contentBytes.length + " >>\nstream\n");
+        pushBytes(contentBytes);
+        push("endstream\nendobj\n");
+
+        // xref
+        const xrefOffset = offset;
+        let xref = "xref\n0 6\n0000000000 65535 f \n";
+        for (let i = 1; i <= 5; i++) {
+          xref += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+        }
+        push(xref);
+        push("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + xrefOffset + "\n%%EOF\n");
+
+        const total = new Uint8Array(offset);
+        let p = 0;
+        for (const b of parts) { total.set(b, p); p += b.length; }
+        resolve(new Blob([total], { type: "application/pdf" }));
+      } catch (e) { reject(e); }
+    });
+  }
+
+  dlPdf.addEventListener("click", async () => {
+    if (!exportCanvas) return;
+    try {
+      const blob = await canvasToPdfBlob(exportCanvas, orientSel.value);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "combined-a4.pdf";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      flash(dlPdf, "Saved!");
+    } catch (e) {
+      setStatus("PDF export failed: " + e.message, true);
+    }
+  });
+
+  // re-enable downloads when settings change after a combine? keep it simple:
+  // downloads stay enabled until images/cleared; combine again to refresh output.
+  updateButtons();
+})();
+</script>
+</body>
+</html>
